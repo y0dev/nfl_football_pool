@@ -77,6 +77,7 @@ case "$fn" in
   scores)  call update-game-scores ;;
   winners) call determine-weekly-winners ;;
   drafts)  call cleanup-pick-drafts ;;
+  playoffs) call sync-playoff-teams ;;
   both)    call update-game-scores; call determine-weekly-winners ;;
-  *) echo "Unknown function '$fn'. Use scores, winners, drafts, or both." >&2; exit 1 ;;
+  *) echo "Unknown function '$fn'. Use scores, winners, drafts, playoffs, or both." >&2; exit 1 ;;
 esac

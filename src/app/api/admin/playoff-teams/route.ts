@@ -122,7 +122,10 @@ export async function POST(request: NextRequest) {
         team_name: team.team_name,
         team_abbreviation: team.team_abbreviation || null,
         conference: team.conference.toUpperCase(),
-        seed: parseInt(team.seed)
+        seed: parseInt(team.seed),
+        // An admin edit is a correction the automatic ESPN sync
+        // (supabase/functions/sync-playoff-teams) must leave alone.
+        source: 'manual',
       };
 
       // Check if this team already exists by team_name (for updates)

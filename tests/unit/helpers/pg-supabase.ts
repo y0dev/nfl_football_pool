@@ -127,9 +127,16 @@ class Query implements PromiseLike<Result> {
   }
 }
 
+// A plain object, or an array of them, goes to Postgres as jsonb — as
+// PostgREST sends it. Arrays of scalars stay native Postgres arrays.
+function isJsonArg(v: unknown): boolean {
+  if (v == null || typeof v !== 'object' || v instanceof Date) return false;
+  if (!Array.isArray(v)) return true;
+  return v.length > 0 && v.every(item => item != null && typeof item === 'object' && !(item instanceof Date));
+}
+
 function encode(v: unknown): unknown {
-  if (v != null && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v)) return JSON.stringify(v);
-  return v;
+  return isJsonArg(v) ? JSON.stringify(v) : v;
 }
 
 export interface FakeSupabase {
@@ -157,7 +164,7 @@ export function createFakeSupabase(db: PGlite): FakeSupabase {
         const params: unknown[] = [];
         const named = Object.entries(args).map(([k, v]) => {
           params.push(encode(v));
-          return `${ident(k)} => $${params.length}${v != null && typeof v === 'object' && !Array.isArray(v) ? '::jsonb' : ''}`;
+          return `${ident(k)} => $${params.length}${isJsonArg(v) ? '::jsonb' : ''}`;
         }).join(', ');
         const { rows } = await db.query<Row>(`SELECT ${ident(fn)}(${named}) AS result`, params);
         return { data: rows[0]?.result ?? null, error: null };
@@ -296,6 +303,7 @@ const MIGRATION_FILES = [
   '20261119130000_dedupe_confidence_dirty_marking.sql',
   '20261119140000_confidence_dirty_on_schedule_changes.sql',
   '20261121120000_confidence_dirty_on_reopened_weeks.sql',
+  '20261213120000_sync_playoff_teams.sql',
 ];
 
 /** The full test schema as SQL scripts, in order — for running the same

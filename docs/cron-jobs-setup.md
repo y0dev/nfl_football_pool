@@ -21,6 +21,7 @@ The rest of this doc is the full setup for reference / rebuilding from scratch.
 | `update-game-scores` | Refreshes `status`/`home_score`/`away_score`/`winner` on `games` from ESPN | `supabase/functions/update-game-scores/index.ts` |
 | `determine-weekly-winners` | Once a week's games are all final, computes scores and writes `weekly_winners`/`period_winners`/`season_winners` | `supabase/functions/determine-weekly-winners/index.ts` |
 | `cleanup-pick-drafts` | Every Wednesday, deletes any `pick_drafts` rows left over from a week whose games are all finished (see `docs`/the pick-drafts feature — a commissioner already got a real-time email when the draft was created; this just clears out what's now stale) | `supabase/functions/cleanup-pick-drafts/index.ts` |
+| `sync-playoff-teams` | Every 2 hours in January: once every Week 18 game is final, fills `playoff_teams` (7 seeds per conference) from ESPN's standings. See [Playoff teams sync](#playoff-teams-sync) | `supabase/functions/sync-playoff-teams/index.ts`, rules in `supabase/functions/_shared/playoff-teams.ts` |
 | `cron_run_locks` table | Mutual-exclusion lock so two overlapping invocations of the same job never race each other | `supabase/migrations/20260807190000_add_cron_run_locks.sql` |
 | `pg_cron` + `pg_net` schedule | Calls all three functions on a recurring schedule via HTTP, using the project's secret key | `supabase/migrations/20260803220827_schedule_winners_and_scores_cron.sql`, `supabase/migrations/20260925040000_schedule_pick_drafts_cleanup_cron.sql` |
 | `update-game-scores` activity gate | Skips the actual ESPN call unless a game's kickoff has already passed but its status hasn't caught up yet — so the job is a no-op outside real game windows instead of hitting ESPN on every tick, all season | `supabase/migrations/20260808140000_restrict_update_game_scores_to_active_games.sql` |
@@ -134,9 +135,10 @@ In the SQL Editor:
 select jobname, schedule, active from cron.job;
 ```
 
-You should see three rows: `update-game-scores` (`*/10 * * * *`),
-`determine-weekly-winners` (`5,15,25,35,45,55 * * * *`), and
-`cleanup-pick-drafts` (`0 15 * * 3`, i.e. Wednesdays at 15:00 UTC).
+You should see four rows: `update-game-scores` (`*/10 * * * *`),
+`determine-weekly-winners` (`5,15,25,35,45,55 * * * *`),
+`cleanup-pick-drafts` (`0 15 * * 3`, i.e. Wednesdays at 15:00 UTC), and
+`sync-playoff-teams` (`20 */2 * 1 *`, every 2 hours in January).
 
 To see recent run history and whether calls are succeeding:
 
@@ -146,6 +148,43 @@ from cron.job_run_details
 order by start_time desc
 limit 20;
 ```
+
+## Playoff teams sync
+
+`sync-playoff-teams` replaces the hand-run `scripts/populate-playoff-teams`
+scraper. Setup: apply `20261213120000_sync_playoff_teams.sql` (adds
+`playoff_teams.source` and the `replace_playoff_teams()` function) and
+`20261213130000_schedule_sync_playoff_teams_cron.sql`, then deploy the function.
+
+Each run, in order:
+
+1. **An admin-entered row exists for the season** (`source = 'manual'`: the
+   Playoff Management page or the old script) → does nothing. A manual
+   correction always wins. To hand the season back to the sync, delete that
+   season's rows on the Playoff Management page.
+2. **Any Week 18 game not final** → does nothing (seeds are still projections).
+3. Reads ESPN standings (`site.api.espn.com/apis/v2/sports/football/nfl/standings?season=N`)
+   and keeps seeds 1–7 per conference. Anything other than a complete 14-team
+   bracket is an error; nothing is written.
+4. **Wild Card games already list real teams that aren't 2–7 seeds** →
+   `wild_card_mismatch`, nothing written.
+5. Same 14 rows already stored → `unchanged`.
+6. Otherwise `replace_playoff_teams()` swaps the season's rows in one
+   transaction. It refuses (`locked_by_submissions`) if a participant has
+   already ranked a team the new bracket would drop.
+
+`wild_card_mismatch` and `locked_by_submissions` log as `needs_attention`:
+check the Edge Function logs and fix the teams on the Playoff Management page.
+
+Manual run, without writing (`season` defaults to the current NFL season):
+
+```bash
+curl -sS -X POST "https://muvtenjtdzlwcwmzksxy.supabase.co/functions/v1/sync-playoff-teams" \
+  -H "Content-Type: application/json" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+  -d '{"season": 2026, "dryRun": true}'
+```
+
+Or `scripts/test-edge-functions.sh prod playoffs` for a real run.
 
 ## Step 4 — Manual testing
 
