@@ -8,6 +8,7 @@ import {
 } from './email-templates-base';
 import { debugLog, debugError, debugWarn } from '@/lib/utils';
 import { ALL_SALES_FINAL_DETAIL, seasonLabel } from '@/lib/pricing';
+import { partitionRecipients } from '@/lib/test-email-address';
 
 interface EmailConfig {
   host: string;
@@ -74,10 +75,19 @@ class EmailService {
       return false;
     }
 
+    // Never send to placeholder/test addresses (@example.com, @test.com, *.test, ...).
+    const { allowed, blocked } = partitionRecipients(emailData.to);
+    if (blocked.length > 0) {
+      debugWarn(`Skipping email to test address(es): ${blocked.join(', ')}`);
+    }
+    if (allowed.length === 0) {
+      return false;
+    }
+
     try {
       const mailOptions = {
         from: this.config.from,
-        to: emailData.to,
+        to: allowed.join(', '),
         subject: emailData.subject,
         html: ensureResponsiveEmailDocument(emailData.html, emailData.subject),
         text: emailData.text || this.stripHtml(emailData.html),
