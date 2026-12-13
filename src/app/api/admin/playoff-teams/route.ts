@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
+import { requireSuperAdmin } from '@/lib/accounts';
 import { debugError } from '@/lib/utils';
+
+// Super-admin only: playoff teams are shared by every pool in the season, so
+// a bad write here changes every playoff pool at once. Each handler checks
+// the caller itself — src/proxy.ts doesn't cover /api routes.
 
 // GET - Get all playoff teams for a season
 export async function GET(request: NextRequest) {
   try {
+    const auth = await requireSuperAdmin(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const season = searchParams.get('season');
 
@@ -49,6 +57,9 @@ export async function GET(request: NextRequest) {
 // POST - Create or update playoff teams
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireSuperAdmin(request);
+    if (!auth.ok) return auth.response;
+
     const body = await request.json();
     const { season, teams } = body;
 
@@ -178,6 +189,9 @@ export async function POST(request: NextRequest) {
 // DELETE - Delete playoff team
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireSuperAdmin(request);
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
 
