@@ -15,7 +15,7 @@ const base = load('src/lib/email-templates-base.ts', {});
 const captured = [];
 const email = load('src/lib/email.ts', {
   nodemailer: { default: { createTransport: () => ({ sendMail: async mail => { captured.push(mail); return { messageId: 'mock' }; } }) } },
-  './email-templates-base': base, '@/lib/utils': { debugLog() {}, debugError() {}, debugWarn() {} },
+  './email-templates-base': base, '@/lib/test-email-address': load('src/lib/test-email-address.ts', {}), '@/lib/utils': { debugLog() {}, debugError() {}, debugWarn() {} },
 }, { SMTP_HOST: 'example.invalid', SMTP_PORT: '465', SMTP_USER: 'test-only', SMTP_PASS: 'test-only', SMTP_FROM: 'test@example.invalid' }).emailService;
 
 async function samples() {
@@ -23,10 +23,10 @@ async function samples() {
   const name = 'Alexandria Morgan-Smith';
   const pool = 'Morgan Family and Friends Sunday Huddle';
   const longEmail = 'averylongparticipantaddresswithoutbreaks@example.invalid';
-  await email.sendPickReminder('test@example.invalid', name, pool, 4, 'https://example.invalid/pool', 'Thursday at 7:15 PM');
-  await email.sendPasswordResetLink('test@example.invalid', name, 'https://example.invalid/reset?token=' + 'a'.repeat(120));
-  await email.sendAdminSubmissionSummary('test@example.invalid', name, pool, 4, 2, [{ name, email: longEmail }], [{ name: 'Pat', email: longEmail }], 2, 'Thursday at 7:15 PM', 'pool');
-  await email.sendPromotionEmail('test@example.invalid', name);
+  await email.sendPickReminder('layout-check@sundayhuddle.net', name, pool, 4, 'https://example.invalid/pool', 'Thursday at 7:15 PM');
+  await email.sendPasswordResetLink('layout-check@sundayhuddle.net', name, 'https://example.invalid/reset?token=' + 'a'.repeat(120));
+  await email.sendAdminSubmissionSummary('layout-check@sundayhuddle.net', name, pool, 4, 2, [{ name, email: longEmail }], [{ name: 'Pat', email: longEmail }], 2, 'Thursday at 7:15 PM', 'pool');
+  await email.sendPromotionEmail('layout-check@sundayhuddle.net', name);
   return [...captured];
 }
 

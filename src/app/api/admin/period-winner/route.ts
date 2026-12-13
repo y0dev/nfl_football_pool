@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { debugError, getRegularSeasonPeriods } from '@/lib/utils';
+import { requireSuperAdmin } from '@/lib/accounts';
 
 export async function POST(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const body = await request.json();
     const {

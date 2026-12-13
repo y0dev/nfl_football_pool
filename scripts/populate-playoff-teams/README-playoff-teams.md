@@ -1,5 +1,11 @@
 # Populate Playoff Teams Script
 
+> **Superseded.** The `sync-playoff-teams` Edge Function now fills
+> `playoff_teams` automatically once Week 18 is final (see
+> `docs/cron-jobs-setup.md#playoff-teams-sync`). Rows this script writes count
+> as manual (`source = 'manual'`), and the sync never overwrites a season that
+> has one — so only run it if you mean to take over that season by hand.
+
 This script populates the `playoff_teams` table with NFL playoff team data for a given season.
 Note: Playoff teams are the same for all pools, so you only need to run this once per season.
 

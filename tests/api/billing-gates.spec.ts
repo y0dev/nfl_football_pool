@@ -1,4 +1,16 @@
+import { createSessionToken } from '@/lib/session';
 import { test, expect } from '@playwright/test';
+import { createClient } from '@supabase/supabase-js';
+import { config as loadEnv } from 'dotenv';
+loadEnv({ path: '.env.local' });
+
+// /api/admin/plan-status answers only for the signed-in account or a super admin.
+async function superAdminSession() {
+  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_KEY!);
+  const { data } = await supabase.from('admins').select('id').eq('email', 'superadmin@test.com').single();
+  if (!data) throw new Error('Seeded super admin not found');
+  return { Cookie: `sh-session=${createSessionToken(data.id)}` };
+}
 
 // ─────────────────────────────────────────────────────────────
 // Billing gates — the Stripe routes must be safely inert until
@@ -48,7 +60,7 @@ test.describe('POST /api/pools/join participant limits', () => {
 
 test.describe('GET /api/admin/plan-status', () => {
   test('includes billing availability info', async ({ request }) => {
-    const res = await request.get('/api/admin/plan-status?adminId=00000000-0000-0000-0000-000000000000');
+    const res = await request.get('/api/admin/plan-status?adminId=00000000-0000-0000-0000-000000000000', { headers: await superAdminSession() });
     // Non-existent admin resolves to the free-plan defaults rather than erroring
     const body = await res.json();
     if (body.success) {

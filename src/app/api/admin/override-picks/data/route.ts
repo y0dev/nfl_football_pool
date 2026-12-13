@@ -72,11 +72,22 @@ export async function GET(request: NextRequest) {
       .eq('season_type', seasonType)
       .eq('week', week);
 
+    // Monday-night (tie-breaker) answers already on file for this week, so
+    // the override screens can show them and flag anyone who's missing one.
+    const { data: tieBreakersData } = await supabase
+      .from('tie_breakers')
+      .select('participant_id, answer')
+      .eq('pool_id', poolId)
+      .eq('season', season)
+      .eq('season_type', seasonType)
+      .eq('week', week);
+
     return NextResponse.json({
       success: true,
       games: gamesData ?? [],
       picks,
       drafts: draftsData ?? [],
+      tieBreakers: tieBreakersData ?? [],
     });
   } catch (error) {
     debugError('Override picks data error:', error);

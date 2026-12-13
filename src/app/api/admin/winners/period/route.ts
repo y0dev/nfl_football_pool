@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { computeSeasonReview } from '@/lib/season-review';
 import { debugLog, debugError } from '@/lib/utils';
+import { requirePoolAdmin, requireSuperAdmin } from '@/lib/accounts';
+import { checkPoolAccessFromRequest } from '@/lib/pool-access';
 
 export async function GET(request: NextRequest) {
   try {
@@ -14,6 +16,13 @@ export async function GET(request: NextRequest) {
         { error: 'Pool ID and season are required' },
         { status: 400 }
       );
+    }
+
+    // Read by the participant-facing pages too, so no session is needed —
+    // but a private pool still needs its password cookie (or its admin).
+    const access = await checkPoolAccessFromRequest(poolId, request);
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: 'Pool access required' }, { status: 403 });
     }
 
     // Q1-Q4 periods are a regular-season construct — a pool that doesn't
@@ -52,6 +61,10 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { season, poolId: singlePoolId, quarter } = body;
+
+    // One pool: its owner. Every active pool in a season: super admins only.
+    const auth = singlePoolId ? await requirePoolAdmin(request, singlePoolId) : await requireSuperAdmin(request);
+    if (!auth.ok) return auth.response;
 
     if (!season) {
       return NextResponse.json(

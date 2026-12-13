@@ -1,3 +1,4 @@
+import { createSessionToken } from '@/lib/session';
 import { test, expect } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 import bcrypt from 'bcryptjs';
@@ -27,6 +28,21 @@ const supabase = createClient(
 
 const SUPER_ADMIN_EMAIL = 'superadmin@test.com';
 const COMMISSIONER_EMAIL = 'pooladmin@test.com';
+let superAdminId: string;
+let commissionerId: string;
+
+// The caller is whoever the signed sh-session cookie names; the
+// x-admin-email header these routes used to trust is ignored.
+const sessionFor = (id: string) => ({ Cookie: `sh-session=${createSessionToken(id)}` });
+
+test.beforeAll(async () => {
+  const { data: superAdmin, error: superAdminError } = await supabase.from('admins').select('id').eq('email', SUPER_ADMIN_EMAIL).single();
+  if (superAdminError || !superAdmin) throw new Error(`Could not find seeded super admin: ${superAdminError?.message}`);
+  superAdminId = superAdmin.id;
+  const { data: commissioner, error: commissionerError } = await supabase.from('commissioners').select('id').eq('email', COMMISSIONER_EMAIL).single();
+  if (commissionerError || !commissioner) throw new Error(`Could not find seeded commissioner: ${commissionerError?.message}`);
+  commissionerId = commissioner.id;
+});
 
 async function seedSuperAdmin() {
   const oldHash = await bcrypt.hash('old-dev-reset-password-1', 10);
@@ -50,8 +66,16 @@ async function cleanup(id: string) {
 }
 
 test.describe('POST /api/admin/dev-reset-password', () => {
-  test('rejects with no x-admin-email header', async ({ request }) => {
+  test('rejects a caller with no session', async ({ request }) => {
     const res = await request.post('/api/admin/dev-reset-password', {
+      data: { masterKey: 'whatever', newPassword: 'irrelevant123' },
+    });
+    expect(res.status()).toBe(401);
+  });
+
+  test('ignores a spoofed x-admin-email header with no session', async ({ request }) => {
+    const res = await request.post('/api/admin/dev-reset-password', {
+      headers: { 'x-admin-email': SUPER_ADMIN_EMAIL },
       data: { masterKey: 'whatever', newPassword: 'irrelevant123' },
     });
     expect(res.status()).toBe(401);
@@ -59,7 +83,7 @@ test.describe('POST /api/admin/dev-reset-password', () => {
 
   test('rejects a non-super-admin caller', async ({ request }) => {
     const res = await request.post('/api/admin/dev-reset-password', {
-      headers: { 'x-admin-email': COMMISSIONER_EMAIL },
+      headers: sessionFor(commissionerId),
       data: { masterKey: 'whatever', newPassword: 'irrelevant123' },
     });
     expect(res.status()).toBe(403);
@@ -69,7 +93,7 @@ test.describe('POST /api/admin/dev-reset-password', () => {
 
   test('rejects a wrong master key for a real super admin, with a generic error', async ({ request }) => {
     const res = await request.post('/api/admin/dev-reset-password', {
-      headers: { 'x-admin-email': SUPER_ADMIN_EMAIL },
+      headers: sessionFor(superAdminId),
       data: { masterKey: 'definitely-not-the-real-key', newPassword: 'irrelevant123' },
     });
     expect(res.status()).toBe(403);
@@ -79,7 +103,7 @@ test.describe('POST /api/admin/dev-reset-password', () => {
 
   test('rejects a password shorter than 8 characters even with the right key', async ({ request }) => {
     const res = await request.post('/api/admin/dev-reset-password', {
-      headers: { 'x-admin-email': SUPER_ADMIN_EMAIL },
+      headers: sessionFor(superAdminId),
       data: { masterKey: process.env.DEV_MASTER_KEY, newPassword: 'short' },
     });
     expect(res.status()).toBe(400);
@@ -91,9 +115,9 @@ test.describe('POST /api/admin/dev-reset-password', () => {
     const admin = await seedSuperAdmin();
     try {
       const res = await request.post('/api/admin/dev-reset-password', {
-        headers: { 'x-admin-email': admin.email },
+        headers: sessionFor(admin.id),
         // adminId deliberately omitted from the payload — the route has no
-        // such parameter; the target is derived only from x-admin-email.
+        // such parameter; the target is derived only from the session.
         data: { masterKey: process.env.DEV_MASTER_KEY, newPassword: 'a-brand-new-dev-password-1' },
       });
       expect(res.status()).toBe(200);
@@ -130,7 +154,7 @@ test.describe('POST /api/admin/dev-reset-password', () => {
       let lastStatus = 0;
       for (let i = 0; i < 6; i++) {
         const res = await request.post('/api/admin/dev-reset-password', {
-          headers: { 'x-admin-email': admin.email },
+          headers: sessionFor(admin.id),
           data: { masterKey: 'wrong-key-attempt', newPassword: 'irrelevant123' },
         });
         lastStatus = res.status();
@@ -150,21 +174,21 @@ test.describe('POST /api/admin/dev-reset-password', () => {
 });
 
 test.describe('GET /api/admin/dev-key-status', () => {
-  test('rejects with no x-admin-email header', async ({ request }) => {
-    const res = await request.get('/api/admin/dev-key-status');
-    expect(res.status()).toBe(401);
+  test('rejects a caller with no session, even with a spoofed header', async ({ request }) => {
+    expect((await request.get('/api/admin/dev-key-status')).status()).toBe(401);
+    expect((await request.get('/api/admin/dev-key-status', { headers: { 'x-admin-email': SUPER_ADMIN_EMAIL } })).status()).toBe(401);
   });
 
   test('rejects a non-super-admin caller', async ({ request }) => {
     const res = await request.get('/api/admin/dev-key-status', {
-      headers: { 'x-admin-email': COMMISSIONER_EMAIL },
+      headers: sessionFor(commissionerId),
     });
     expect(res.status()).toBe(403);
   });
 
   test('reports configured/age without ever exposing the key value', async ({ request }) => {
     const res = await request.get('/api/admin/dev-key-status', {
-      headers: { 'x-admin-email': SUPER_ADMIN_EMAIL },
+      headers: sessionFor(superAdminId),
     });
     expect(res.status()).toBe(200);
     const body = await res.json();

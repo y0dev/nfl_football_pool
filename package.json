@@ -25,7 +25,7 @@
     "create-test-data": "tsx scripts/create-test-data.ts",
     "test": "playwright test",
     "verify-results-pipeline": "tsx scripts/verify-results-pipeline.ts",
-    "test:unit": "node --import tsx --test \"tests/unit/*.test.ts\"",
+    "test:unit": "node --import tsx --test \"tests/unit/*.test.ts\" \"tests/unit/*.test.mjs\"",
     "typecheck": "tsc --noEmit -p .",
     "test:headed": "playwright test --headed",
     "test:debug": "playwright test --debug",

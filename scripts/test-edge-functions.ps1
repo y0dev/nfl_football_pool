@@ -29,7 +29,7 @@ param(
     [string]$Target,
 
     [Parameter(Position = 1)]
-    [ValidateSet('scores', 'winners', 'drafts', 'both')]
+    [ValidateSet('scores', 'winners', 'drafts', 'playoffs', 'both')]
     [string]$Function = 'both'
 )
 
@@ -98,6 +98,7 @@ switch ($Function) {
     'scores' { Invoke-EdgeFunction 'update-game-scores' }
     'winners' { Invoke-EdgeFunction 'determine-weekly-winners' }
     'drafts' { Invoke-EdgeFunction 'cleanup-pick-drafts' }
+    'playoffs' { Invoke-EdgeFunction 'sync-playoff-teams' }
     'both' {
         Invoke-EdgeFunction 'update-game-scores'
         Invoke-EdgeFunction 'determine-weekly-winners'

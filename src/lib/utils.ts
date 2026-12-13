@@ -47,6 +47,18 @@ export const PERIOD_WEEKS = [4, 9, 14, 18] as const;
 // Super Bowl is in season_type 3 (playoffs)
 export const SUPER_BOWL_SEASON_TYPE = 3;
 
+/**
+ * Whether a week asks for a Monday-night (tie-breaker) score: every
+ * quarter-mark week, plus the Super Bowl (week 4 of the playoffs). The
+ * participant pick screen requires one in these weeks, and so must every
+ * path that enters picks on a participant's behalf — otherwise that
+ * participant has no tie-breaker if they end up tied.
+ */
+export function isTieBreakerWeek(week: number, seasonType: number): boolean {
+  return PERIOD_WEEKS.includes(week as typeof PERIOD_WEEKS[number])
+    || (seasonType === SUPER_BOWL_SEASON_TYPE && week === 4);
+}
+
 // Preseason is season_type 1 — like playoffs, it numbers its own weeks
 // independently of the regular season and has no Q1-Q4 structure of its own.
 export const PRESEASON_SEASON_TYPE = 1;

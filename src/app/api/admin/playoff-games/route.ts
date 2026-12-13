@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { debugLog, DUMMY_PLAYOFF_GAMES, isDummyData, debugError} from '@/lib/utils';
+import { requireSuperAdmin } from '@/lib/accounts';
 
 // Built up incrementally (fields added conditionally below) rather than
 // constructed all at once, so every field except the ones always set is
@@ -20,6 +21,9 @@ interface PlayoffGameData {
 
 // GET - Get playoff games for a season and round
 export async function GET(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   if (isDummyData()) {
     debugLog('Using dummy data for playoff games');
     const { searchParams } = new URL(request.url);
@@ -91,6 +95,9 @@ export async function GET(request: NextRequest) {
 
 // POST - Create or update playoff games
 export async function POST(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const body = await request.json();
     const { season, games } = body;
@@ -292,6 +299,9 @@ export async function POST(request: NextRequest) {
 
 // DELETE - Delete playoff game
 export async function DELETE(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

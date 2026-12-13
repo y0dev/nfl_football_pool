@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { isDummyData, debugError} from '@/lib/utils';
+import { requirePoolAdmin } from '@/lib/accounts';
 
 // DELETE - Delete picks for a participant for a specific round
 export async function DELETE(request: NextRequest) {
@@ -17,6 +18,8 @@ export async function DELETE(request: NextRequest) {
     const participantId = searchParams.get('participantId');
     const round = searchParams.get('round');
     const season = searchParams.get('season');
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
 
     if (!poolId || !participantId || !round || !season) {
       return NextResponse.json(

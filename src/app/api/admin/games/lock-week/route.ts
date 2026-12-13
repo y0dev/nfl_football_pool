@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
+import { requireActiveAdmin, requireSuperAdmin } from '@/lib/accounts';
 
 // Requires this table in Supabase:
 // CREATE TABLE locked_weeks (
@@ -11,6 +12,9 @@ import { getSupabaseServiceClient } from '@/lib/supabase-service';
 // );
 
 export async function POST(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { season, week, seasonType = 2, locked } = await request.json();
 
@@ -63,6 +67,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  const auth = await requireActiveAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const season = parseInt(searchParams.get('season') || String(new Date().getFullYear()));

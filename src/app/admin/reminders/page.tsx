@@ -136,8 +136,6 @@ function RemindersContent() {
         week: String(currentWeek),
         seasonType: String(currentSeasonType),
         poolId: selectedPool,
-        adminEmail: user?.email || '',
-        isSuperAdmin: String(user?.is_super_admin || false),
       });
       const res = await fetch(`/api/admin/reminders/participants?${params}`);
       if (!res.ok) throw new Error('Failed to load participants');

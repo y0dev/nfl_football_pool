@@ -20,3 +20,6 @@ verify_jwt = false
 
 [functions.cleanup-pick-drafts]
 verify_jwt = false
+
+[functions.sync-playoff-teams]
+verify_jwt = false

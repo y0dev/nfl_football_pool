@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { isDummyData, debugError} from '@/lib/utils';
 import { normalizeGameStatus } from '@/types/game';
+import { requirePoolAdmin } from '@/lib/accounts';
 
 interface ConfidencePointSubmission {
   team_name: string;
@@ -26,6 +27,8 @@ export async function PUT(request: NextRequest) {
     } = await request.json();
 
     const { poolId, participantId, season, confidence_points } = body;
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
 
     if (!poolId || !participantId || !season || !confidence_points || confidence_points.length === 0) {
       return NextResponse.json(
@@ -182,6 +185,8 @@ export async function DELETE(request: NextRequest) {
     const poolId = searchParams.get('poolId');
     const participantId = searchParams.get('participantId');
     const season = searchParams.get('season');
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
 
     if (!poolId || !participantId || !season) {
       return NextResponse.json(

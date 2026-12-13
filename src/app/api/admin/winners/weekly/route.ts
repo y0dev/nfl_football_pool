@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { computeSeasonReview, getTiedWinnerCorrectPicks, getTiedWinnerName } from '@/lib/season-review';
 import { debugError } from '@/lib/utils';
+import { checkPoolAccessFromRequest } from '@/lib/pool-access';
 
 export async function GET(request: NextRequest) {
   try {
@@ -15,6 +16,13 @@ export async function GET(request: NextRequest) {
         { error: 'Pool ID and season are required' },
         { status: 400 }
       );
+    }
+
+    // Read by the participant-facing pages too, so no session is needed —
+    // but a private pool still needs its password cookie (or its admin).
+    const access = await checkPoolAccessFromRequest(poolId, request);
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: 'Pool access required' }, { status: 403 });
     }
 
     if (week) {

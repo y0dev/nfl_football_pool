@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { debugError } from '@/lib/utils';
 import { emailService } from '@/lib/email';
+import { requirePoolAdmin } from '@/lib/accounts';
 
 // GET - Get pool details
 export async function GET(
@@ -10,6 +11,8 @@ export async function GET(
 ) {
   try {
     const { id: poolId } = await params;
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
     const supabase = getSupabaseServiceClient();
 
     const { data: pool, error } = await supabase
@@ -47,6 +50,8 @@ export async function PUT(
 ) {
   try {
     const { id: poolId } = await params;
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
     const body = await request.json();
     const supabase = getSupabaseServiceClient();
 
@@ -116,6 +121,8 @@ export async function DELETE(
 ) {
   try {
     const { id: poolId } = await params;
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
     const supabase = getSupabaseServiceClient();
 
     // First, get the pool details for logging (and, below, for notifying

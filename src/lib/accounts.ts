@@ -164,6 +164,48 @@ export async function requireSuperAdmin(request: NextRequest): Promise<
   return { ok: true, email: result.email, id: result.id };
 }
 
+// For routes that read or change one pool's data: super admins, or the
+// commissioner who owns the pool (pools.created_by). The session is checked
+// before poolId, so an anonymous caller gets 401 whatever it sends.
+export async function requirePoolAdmin(request: NextRequest, poolId: string | null | undefined): Promise<
+  { ok: true; email: string; id: string; isSuperAdmin: boolean } | { ok: false; response: NextResponse }
+> {
+  const result = await requireActiveAdmin(request);
+  if (!result.ok) return result;
+
+  if (!poolId) {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'poolId is required' }, { status: 400 }) };
+  }
+  if (result.isSuperAdmin) return result;
+
+  const supabase = getSupabaseServiceClient();
+  const { data: pool } = await supabase.from('pools').select('created_by').eq('id', poolId).maybeSingle();
+  if (!pool) {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'Pool not found' }, { status: 404 }) };
+  }
+  if (pool.created_by !== result.email) {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'Insufficient permissions' }, { status: 403 }) };
+  }
+  return result;
+}
+
+// For routes that take an account id (plan status, purchases, ...): the
+// signed-in account itself, or a super admin looking at someone else's.
+export async function requireSelfOrSuperAdmin(request: NextRequest, adminId: string | null | undefined): Promise<
+  { ok: true; email: string; id: string; isSuperAdmin: boolean; adminId: string } | { ok: false; response: NextResponse }
+> {
+  const result = await requireActiveAdmin(request);
+  if (!result.ok) return result;
+
+  if (!adminId) {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'Missing adminId' }, { status: 400 }) };
+  }
+  if (result.id !== adminId && !result.isSuperAdmin) {
+    return { ok: false, response: NextResponse.json({ success: false, error: 'Insufficient permissions' }, { status: 403 }) };
+  }
+  return { ...result, adminId };
+}
+
 // Server Action equivalent of requireActiveAdmin/requireSuperAdmin — 'use
 // server' actions don't receive a NextRequest, but can read the incoming
 // request's cookies via next/headers, which is where sh-session lives.

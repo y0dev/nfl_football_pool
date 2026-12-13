@@ -352,4 +352,150 @@ test.describe('POST /api/admin/override-picks (overrideMode: week)', () => {
       if (ownerId) await supabase.from('commissioners').delete().eq('id', ownerId);
     }
   });
+
+  // Quarter-mark weeks need a Monday-night (tie-breaker) score. Picks entered
+  // on a participant's behalf used to skip it, and the separate "Monday Night
+  // Score" route failed on every call (it filtered picks.week, which doesn't
+  // exist), so those participants had no tie-breaker at all.
+  test('requires a Monday night score in tie-breaker weeks, saves it with the picks, and the standalone score route works', async ({ request }) => {
+    test.setTimeout(45000);
+
+    const ownerEmail = `e2e-override-mnf-${Date.now()}@sundayhuddle.test`;
+    let ownerId: string | undefined;
+    let poolId: string | undefined;
+    let participantId: string | undefined;
+    const gameIds: string[] = [];
+    const season = 2020;
+    const week = 9; // a quarter-mark (tie-breaker) week
+
+    try {
+      const { data: owner, error: ownerError } = await supabase
+        .from('commissioners')
+        .insert({
+          email: ownerEmail,
+          password_hash: '$2b$12$fakehashfortest00000000000000000000000000000000000000',
+          full_name: 'E2E Override MNF Owner',
+          is_active: true,
+        })
+        .select('id')
+        .single();
+      if (ownerError || !owner) throw new Error(`Failed to seed owner commissioner: ${ownerError?.message}`);
+      ownerId = owner.id;
+
+      const created = await createPool({
+        name: 'E2E Override MNF Pool',
+        created_by: ownerEmail,
+        season,
+        season_scope: [2],
+        is_private: false,
+      });
+      expect(created.success).toBe(true);
+      if (!created.success) return;
+      poolId = created.data.id as string;
+
+      const { data: participants, error: participantsError } = await supabase
+        .from('participants')
+        .insert([{ pool_id: poolId, name: 'Tiebreak Tina', is_active: true }])
+        .select('id');
+      if (participantsError || !participants) throw new Error(`Failed to seed participant: ${participantsError?.message}`);
+      participantId = participants[0].id;
+
+      const gameOneId = `e2e-override-mnf-${season}-w${week}-g1-${Date.now()}`;
+      const gameTwoId = `e2e-override-mnf-${season}-w${week}-g2-${Date.now()}`;
+      gameIds.push(gameOneId, gameTwoId);
+      const { error: gamesError } = await supabase.from('games').insert([
+        {
+          id: gameOneId, season, season_type: 2, week,
+          home_team: 'Kansas City Chiefs', away_team: 'Dallas Cowboys',
+          home_team_id: 1, away_team_id: 2,
+          kickoff_time: '2020-11-08T18:00:00Z', status: 'scheduled',
+        },
+        {
+          id: gameTwoId, season, season_type: 2, week,
+          home_team: 'Buffalo Bills', away_team: 'Miami Dolphins',
+          home_team_id: 3, away_team_id: 4,
+          kickoff_time: '2020-11-10T01:15:00Z', status: 'scheduled',
+        },
+      ]);
+      if (gamesError) throw new Error(`Failed to seed games: ${gamesError.message}`);
+
+      const basePayload = {
+        poolId, participantId, week, seasonType: 2,
+        overrideMode: 'week',
+        overrideReason: 'E2E: tie-breaker week override',
+        weekPicks: [
+          { gameId: gameOneId, predictedWinner: 'Kansas City Chiefs', confidencePoints: 1 },
+          { gameId: gameTwoId, predictedWinner: 'Buffalo Bills', confidencePoints: 2 },
+        ],
+      };
+      const readTieBreaker = async () => {
+        const { data } = await supabase
+          .from('tie_breakers')
+          .select('answer')
+          .eq('pool_id', poolId!)
+          .eq('participant_id', participantId!)
+          .eq('week', week)
+          .eq('season', season)
+          .eq('season_type', 2);
+        return data ?? [];
+      };
+
+      // ── No score, none on file → 400, and no picks written ──
+      const missingRes = await request.post('/api/admin/override-picks', {
+        headers: sessionCookieFor(ownerId!),
+        data: basePayload,
+      });
+      expect(missingRes.status()).toBe(400);
+      expect((await missingRes.json()).error).toMatch(/monday night score/i);
+      const { data: noPicks } = await supabase.from('picks').select('id').eq('pool_id', poolId).eq('participant_id', participantId);
+      expect(noPicks).toEqual([]);
+
+      // ── Not a whole number → 400 ──
+      const badRes = await request.post('/api/admin/override-picks', {
+        headers: sessionCookieFor(ownerId!),
+        data: { ...basePayload, mondayNightScore: 4.5 },
+      });
+      expect(badRes.status()).toBe(400);
+
+      // ── With a score → picks and tie-breaker both saved ──
+      const okRes = await request.post('/api/admin/override-picks', {
+        headers: sessionCookieFor(ownerId!),
+        data: { ...basePayload, mondayNightScore: 47 },
+      });
+      expect(okRes.ok()).toBe(true);
+      expect(await readTieBreaker()).toEqual([{ answer: 47 }]);
+
+      // ── Re-saving picks without a score keeps the one on file ──
+      const resaveRes = await request.post('/api/admin/override-picks', {
+        headers: sessionCookieFor(ownerId!),
+        data: basePayload,
+      });
+      expect(resaveRes.ok()).toBe(true);
+      expect(await readTieBreaker()).toEqual([{ answer: 47 }]);
+
+      // ── The standalone "Monday Night Score" route now works (0 is valid) ──
+      const scoreRes = await request.post('/api/admin/override-monday-night-score', {
+        headers: sessionCookieFor(ownerId!),
+        data: { poolId, participantId, week, season, seasonType: 2, mondayNightScore: 0 },
+      });
+      expect(scoreRes.ok()).toBe(true);
+      expect(await readTieBreaker()).toEqual([{ answer: 0 }]);
+
+      // ── The override data route reports it ──
+      const dataRes = await request.get(`/api/admin/override-picks/data?poolId=${poolId}&week=${week}&season=${season}&seasonType=2`, {
+        headers: sessionCookieFor(ownerId!),
+      });
+      expect(dataRes.ok()).toBe(true);
+      expect((await dataRes.json()).tieBreakers).toEqual([{ participant_id: participantId, answer: 0 }]);
+    } finally {
+      if (poolId) await supabase.from('tie_breakers').delete().eq('pool_id', poolId);
+      if (poolId) await supabase.from('picks').delete().eq('pool_id', poolId);
+      if (poolId) await supabase.from('audit_logs').delete().eq('entity', 'pool').eq('entity_id', poolId);
+      if (gameIds.length) await supabase.from('games').delete().in('id', gameIds);
+      if (poolId) await supabase.from('participants').delete().eq('pool_id', poolId);
+      if (poolId) await supabase.from('pools').delete().eq('id', poolId);
+      await supabase.from('huddles').delete().eq('commissioner_email', ownerEmail);
+      if (ownerId) await supabase.from('commissioners').delete().eq('id', ownerId);
+    }
+  });
 });

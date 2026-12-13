@@ -177,7 +177,9 @@ test('regular-season period API returns chart scores and pick counts limited to 
       { participant_id: 'a', week: 5, points: 99, correct: 9, total: 16 },
       { participant_id: 'b', week: 1, points: 7, correct: 1, total: 8 },
     ] };
-  const query = { select() { return this; }, eq() { return this; }, in: async () => ({ data: [] }) };
+  // The Record column's denominator is every game in the quarter (16 here), not each participant's own pick count.
+  const quarterGames = Array.from({ length: 16 }, (_, i) => ({ id: `g${i}`, week: 1 + (i % 4) }));
+  const query = { select() { return this; }, eq() { return this; }, in: async () => ({ data: quarterGames }) };
   const route = load('src/app/api/periods/leaderboard/route.ts', {
     'next/server': { NextResponse: { json: value => value } },
     '@/lib/supabase-service': { getSupabaseServiceClient: () => ({ from: () => query }) },
@@ -205,11 +207,13 @@ function periodPageHarness(fetchImpl, loading = true) {
     'lucide-react': {}, '@/hooks/use-toast': { useToast: () => ({ toast() {} }) },
     '@/lib/utils': { debugLog() {}, debugError() {}, debugWarn() {} }, recharts: {},
     '@/lib/period-display': { isWeekComplete: () => false, periodChartData: () => [] }, '@/types/game': {},
-    '@/lib/auth': { useAuth: () => ({ signOut: async () => authCalls.push('logout') }) },
+    '@/lib/auth': { useAuth: () => ({ signOut: async () => authCalls.push('logout') }), AuthProvider: () => null },
     '@/lib/supabase': { getSupabaseClient: () => ({ auth: { signOut: async () => { throw Error('optional provider unavailable'); } } }) },
     '@/components/layout/AppNav': { AppNav: appNav },
   }, { env: { NODE_ENV: 'production' } }, { fetch: fetchImpl, AbortController });
-  page.default();
+  // The default export only wraps the page in <AuthProvider>; render the page component inside it.
+  const content = page.default().props.children;
+  content.type(content.props);
   return { effects, updates, authCalls, navigations, nav: rendered.find(node => node.type === appNav) };
 }
 

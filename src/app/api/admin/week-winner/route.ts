@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { computeSeasonReview, getTiedWinnerCorrectPicks, getTiedWinnerName } from '@/lib/season-review';
 import { debugLog, debugError } from '@/lib/utils';
+import { requirePoolAdmin } from '@/lib/accounts';
+import { checkPoolAccessFromRequest } from '@/lib/pool-access';
 
 export async function GET(request: NextRequest) {
   try {
@@ -16,6 +18,13 @@ export async function GET(request: NextRequest) {
         { error: 'Missing required parameters: poolId, week, season, seasonType' },
         { status: 400 }
       );
+    }
+
+    // Read by the participant-facing pages too, so no session is needed —
+    // but a private pool still needs its password cookie (or its admin).
+    const access = await checkPoolAccessFromRequest(poolId, request);
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: 'Pool access required' }, { status: 403 });
     }
 
     const supabase = getSupabaseServiceClient();
@@ -92,6 +101,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+
+    // Writing a winner is the pool commissioner's call (the
+    // determine-weekly-winners cron writes them for Confidence pools).
+    const auth = await requirePoolAdmin(request, body?.poolId);
+    if (!auth.ok) return auth.response;
     const {
       poolId,
       week,

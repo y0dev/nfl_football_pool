@@ -7,8 +7,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Target, Users, Calendar, Edit, RefreshCw, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { PERIOD_WEEKS, SUPER_BOWL_SEASON_TYPE, SEASON_TYPE_OPTIONS } from '@/lib/utils';
-import { getMondayNightGameInfo } from '@/lib/monday-night-utils';
+import { PERIOD_WEEKS, SEASON_TYPE_OPTIONS, isTieBreakerWeek } from '@/lib/utils';
+import { getTieBreakerGame } from '@/lib/monday-night-utils';
+import type { Game } from '@/types/game';
 import { loadCurrentWeek } from '@/actions/loadCurrentWeek';
 import { useAuth } from '@/lib/auth';
 import type { OverrideEligibility } from '@/lib/season-status';
@@ -44,8 +45,7 @@ interface WeekInfo {
   week: number;
   season: number;
   seasonType: number;
-  isPeriodWeek: boolean;
-  isSuperBowl: boolean;
+  isTieBreakerWeek: boolean;
 }
 
 interface OverridePicksPanelProps {
@@ -91,6 +91,8 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
   }>>([]);
   const [allParticipants, setAllParticipants] = useState<Array<{ id: string; name: string; email: string | null }>>([]);
   const [mondayNightScore, setMondayNightScore] = useState<string>('');
+  // participant_id → Monday-night answer on file for the selected week
+  const [tieBreakers, setTieBreakers] = useState<Map<string, number>>(new Map());
   const [eligibility, setEligibility] = useState<OverrideEligibility | null>(null);
 
   // Who still needs a pick for the selected week is exactly who this tab
@@ -113,7 +115,7 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load override picks data');
-    return data as { games: typeof availableGames; picks: typeof picks };
+    return data as { games: typeof availableGames; picks: typeof picks; tieBreakers?: Array<{ participant_id: string; answer: number }> };
   }, [poolId, currentSeason, user?.email]);
 
   const loadPicks = useCallback(async (week: number, seasonType: number) => {
@@ -121,6 +123,7 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
     try {
       const data = await loadOverrideData(week, seasonType);
       setPicks(data?.picks ?? []);
+      setTieBreakers(new Map((data?.tieBreakers ?? []).map(t => [t.participant_id, t.answer])));
     } catch {
       toast({ title: 'Error', description: 'Failed to load picks', variant: 'destructive' });
     } finally {
@@ -188,8 +191,7 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
       const seasonType = parseInt(selectedSeasonType);
       setWeekInfo({
         week, season: currentSeason, seasonType,
-        isPeriodWeek: PERIOD_WEEKS.includes(week as typeof PERIOD_WEEKS[number]),
-        isSuperBowl: seasonType === SUPER_BOWL_SEASON_TYPE,
+        isTieBreakerWeek: isTieBreakerWeek(week, seasonType),
       });
       loadPicks(week, seasonType);
       loadAvailableGames(week, seasonType);
@@ -197,19 +199,20 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
     } else {
       setWeekInfo(null);
       setPicks([]);
+      setTieBreakers(new Map());
       setAvailableGames([]);
       setEligibility(null);
     }
   }, [selectedWeek, selectedSeasonType, currentSeason, loadPicks, loadAvailableGames, loadEligibility]);
 
   const submitMondayNightScore = useCallback(async () => {
-    if (!selectedParticipantForManagement || !mondayNightScore) {
+    if (!selectedParticipantForManagement || !mondayNightScore.trim()) {
       toast({ title: 'Error', description: 'Please enter a Monday night score', variant: 'destructive' });
       return;
     }
-    const score = parseInt(mondayNightScore);
-    if (isNaN(score) || score < 0) {
-      toast({ title: 'Error', description: 'Score must be a positive number', variant: 'destructive' });
+    const score = Number(mondayNightScore);
+    if (!Number.isInteger(score) || score < 0) {
+      toast({ title: 'Error', description: 'Score must be a whole number, 0 or more', variant: 'destructive' });
       return;
     }
     setIsSaving(true);
@@ -228,6 +231,7 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
         toast({ title: 'Success', description: result.message });
         setShowMondayNightDialog(false);
         setMondayNightScore('');
+        loadPicks(parseInt(selectedWeek || '1'), parseInt(selectedSeasonType || '2'));
       } else {
         toast({ title: 'Error', description: result.error, variant: 'destructive' });
       }
@@ -236,7 +240,22 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
     } finally {
       setIsSaving(false);
     }
-  }, [selectedParticipantForManagement, mondayNightScore, poolId, selectedWeek, currentSeason, selectedSeasonType, toast]);
+  }, [selectedParticipantForManagement, mondayNightScore, poolId, selectedWeek, currentSeason, selectedSeasonType, toast, loadPicks]);
+
+  // Tie-breaker weeks only: everyone with picks in but no Monday-night score
+  // on file — they'd have nothing to break a tie with.
+  const missingTieBreaker = useMemo(() => {
+    if (!weekInfo?.isTieBreakerWeek) return [];
+    return allParticipants
+      .filter(p => participantsWithPicks.has(p.id) && !tieBreakers.has(p.id))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [weekInfo, allParticipants, participantsWithPicks, tieBreakers]);
+
+  const openMondayNightDialog = () => {
+    const existing = tieBreakers.get(selectedParticipantForManagement);
+    setMondayNightScore(existing != null ? String(existing) : '');
+    setShowMondayNightDialog(true);
+  };
 
   if (isLoading) {
     return (
@@ -312,6 +331,29 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
         </div>
       )}
 
+      {/* Missing Monday-night scores (tie-breaker weeks) */}
+      {weekInfo && !isLoadingPicks && missingTieBreaker.length > 0 && (
+        <div style={{ background: card, border: `1px solid oklch(50% 0.18 60 / 0.4)`, borderLeft: `3px solid ${amber}`, borderRadius: 10, padding: '1rem 1.25rem', display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
+          <AlertTriangle style={{ width: 16, height: 16, color: amber, flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <p style={{ ...b, fontSize: '0.85rem', color: text }}>
+              {missingTieBreaker.length} participant{missingTieBreaker.length !== 1 ? 's have' : ' has'} picks for Week {weekInfo.week} but no Monday night score, so they have no tie-breaker:
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.5rem' }}>
+              {missingTieBreaker.map(p => (
+                <button
+                  key={p.id}
+                  onClick={() => setSelectedParticipantForManagement(p.id)}
+                  style={{ ...bc, fontWeight: 700, fontSize: '0.72rem', letterSpacing: '0.04em', padding: '0.2rem 0.55rem', borderRadius: 4, background: 'oklch(72% 0.16 60 / 0.15)', color: amber, border: `1px solid oklch(72% 0.16 60 / 0.35)`, cursor: 'pointer' }}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Participant management */}
       {weekInfo && (
         <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 10, padding: '1.5rem' }}>
@@ -367,6 +409,13 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
                       ? `${participantPicks.length} picks submitted for Week ${weekInfo.week}`
                       : `No picks submitted for Week ${weekInfo.week}`}
                   </p>
+                  {weekInfo.isTieBreakerWeek && participantPicks.length > 0 && (
+                    <p style={{ ...b, fontSize: '0.8rem', color: tieBreakers.has(selectedParticipantForManagement) ? textMid : amber, marginTop: '0.2rem' }}>
+                      {tieBreakers.has(selectedParticipantForManagement)
+                        ? `Monday night score: ${tieBreakers.get(selectedParticipantForManagement)}`
+                        : 'No Monday night score on file'}
+                    </p>
+                  )}
                 </div>
                 <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
                   <button
@@ -377,9 +426,9 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
                     <Edit style={{ width: 13, height: 13 }} />
                     {participantPicks.length > 0 ? 'Override Picks' : 'Add Picks'}
                   </button>
-                  {(weekInfo.isPeriodWeek || weekInfo.isSuperBowl) && (
+                  {weekInfo.isTieBreakerWeek && participantPicks.length > 0 && (
                     <button
-                      onClick={() => setShowMondayNightDialog(true)}
+                      onClick={openMondayNightDialog}
                       disabled={eligibility?.allowed === false}
                       style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.9rem', background: 'transparent', color: textMid, border: `1px solid ${border}`, borderRadius: 6, ...bc, fontWeight: 700, fontSize: '0.75rem', letterSpacing: '0.07em', textTransform: 'uppercase', cursor: eligibility?.allowed === false ? 'not-allowed' : 'pointer', opacity: eligibility?.allowed === false ? 0.5 : 1 }}
                     >
@@ -432,7 +481,8 @@ export function OverridePicksPanel({ poolId, poolName, currentSeason, seasonScop
           </DialogHeader>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingTop: '0.5rem' }}>
             {(() => {
-              const info = getMondayNightGameInfo(availableGames);
+              const tbGame = weekInfo ? getTieBreakerGame(availableGames as unknown as Game[], weekInfo.week, weekInfo.seasonType) : null;
+              const info = tbGame ? { game: tbGame, displayText: `${tbGame.away_team} @ ${tbGame.home_team}` } : null;
               return info ? (
                 <div style={{ padding: '0.85rem 1rem', background: surface, border: `1px solid ${border}`, borderRadius: 8 }}>
                   <p style={{ ...bc, fontWeight: 800, fontSize: '0.95rem', color: text }}>{info.displayText}</p>

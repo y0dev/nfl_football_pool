@@ -2,11 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { exportPeriodData } from '@/lib/export-utils';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { debugError } from '@/lib/utils';
+import { requirePoolAdmin } from '@/lib/accounts';
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { poolId, periodName, season } = body;
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
 
     if (!poolId || !periodName) {
       return NextResponse.json(

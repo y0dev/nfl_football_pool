@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { calculateWeeklyWinners } from '@/lib/winner-calculator';
 import { PERIOD_WEEKS, SUPER_BOWL_SEASON_TYPE, isGameDecided, debugError} from '@/lib/utils';
+import { requireSuperAdmin } from '@/lib/accounts';
 
 function getQuarterWeeks(quarter: number): number[] {
   switch (quarter) {
@@ -19,6 +20,9 @@ function getQuarterWeeks(quarter: number): number[] {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { 
       poolId, 
