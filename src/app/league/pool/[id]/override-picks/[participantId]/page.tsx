@@ -13,7 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { loadPool } from '@/actions/loadPools';
 import { loadCurrentWeek } from '@/actions/loadCurrentWeek';
-import { PERIOD_WEEKS, SEASON_TYPE_OPTIONS, debugError } from '@/lib/utils';
+import { PERIOD_WEEKS, SEASON_TYPE_OPTIONS, debugError, isTieBreakerWeek } from '@/lib/utils';
+import { getTieBreakerGame } from '@/lib/monday-night-utils';
+import type { Game } from '@/types/game';
 import { normalizeGameStatus } from '@/types/game';
 import type { OverrideEligibility } from '@/lib/season-status';
 
@@ -141,6 +143,10 @@ function OverridePicksPageContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [now, setNow] = useState<Date>(new Date());
   const [draft, setDraft] = useState<ParticipantDraft | null>(null);
+  // Monday-night (tie-breaker) score — only asked for in tie-breaker weeks.
+  // savedMondayNightScore is what's on file, so a re-save can keep it.
+  const [mondayNightScore, setMondayNightScore] = useState('');
+  const [savedMondayNightScore, setSavedMondayNightScore] = useState<number | null>(null);
 
   // ── Auth + pool + participant load ──
   useEffect(() => {
@@ -224,6 +230,13 @@ function OverridePicksPageContent() {
       );
       setDraft(participantDraft ?? null);
 
+      const existingTieBreaker = (data.tieBreakers ?? []).find(
+        (t: { participant_id: string; answer: number }) => t.participant_id === participantId
+      );
+      const savedAnswer = existingTieBreaker?.answer ?? null;
+      setSavedMondayNightScore(savedAnswer);
+      setMondayNightScore(savedAnswer != null ? String(savedAnswer) : '');
+
       // Default the reason for the common case this page exists for —
       // never overwrites a reason the admin already typed, and only ever
       // applies when the participant has nothing in for this week at all.
@@ -247,6 +260,10 @@ function OverridePicksPageContent() {
   }, [selectedWeek, selectedSeasonType, pool]);
 
   const totalGames = games.length;
+  const needsTieBreaker = selectedWeek != null && selectedSeasonType != null && isTieBreakerWeek(selectedWeek, selectedSeasonType);
+  const tieBreakerGame = needsTieBreaker && selectedWeek != null && selectedSeasonType != null
+    ? getTieBreakerGame(games as unknown as Game[], selectedWeek, selectedSeasonType)
+    : null;
   const startedGames = useMemo(
     () => games.filter(g => isGameStarted(g, now)),
     [games, now]
@@ -372,6 +389,9 @@ function OverridePicksPageContent() {
       }
       return next;
     });
+    if (draft.monday_night_score != null && !mondayNightScore.trim()) {
+      setMondayNightScore(String(draft.monday_night_score));
+    }
     setOverrideReason(prev => prev.trim() ? prev : "Loaded from the participant's auto-saved draft.");
     toast({ title: 'Draft loaded', description: `Filled in ${draft.picks.length} pick${draft.picks.length !== 1 ? 's' : ''} from the participant's draft. Review before saving.` });
   };
@@ -401,7 +421,19 @@ function OverridePicksPageContent() {
       toast({ title: 'Error', description: 'Confidence points must be unique.', variant: 'destructive' });
       return;
     }
-    if (weekPicks.length === 0 && clearGameIds.length === 0) {
+    // Same rule as the participant pick screen: a tie-breaker week needs a
+    // Monday-night score, or this participant has no tie-breaker if tied.
+    const trimmedScore = mondayNightScore.trim();
+    let tieBreakerScore: number | undefined;
+    if (needsTieBreaker && weekPicks.length > 0) {
+      const parsed = Number(trimmedScore);
+      if (!trimmedScore || !Number.isInteger(parsed) || parsed < 0) {
+        toast({ title: 'Monday night score needed', description: 'This is a tie-breaker week. Enter a Monday night total score (a whole number) before saving.', variant: 'destructive' });
+        return;
+      }
+      if (parsed !== savedMondayNightScore) tieBreakerScore = parsed;
+    }
+    if (weekPicks.length === 0 && clearGameIds.length === 0 && tieBreakerScore === undefined) {
       toast({ title: 'Nothing to save', description: 'No picks were changed.' });
       return;
     }
@@ -417,6 +449,7 @@ function OverridePicksPageContent() {
           overrideMode: 'week',
           overrideReason: overrideReason.trim(),
           weekPicks, clearGameIds, reduceConfidence,
+          ...(tieBreakerScore !== undefined ? { mondayNightScore: tieBreakerScore } : {}),
         }),
       });
       const result = await res.json();
@@ -683,6 +716,27 @@ function OverridePicksPageContent() {
           {/* Reason + submit */}
           {games.length > 0 && (
             <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 10, padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {needsTieBreaker && (
+                <div>
+                  <Label htmlFor="override-mnf-score" style={{ ...bc, fontWeight: 700, fontSize: '0.72rem', letterSpacing: '0.07em', color: textMid, textTransform: 'uppercase', display: 'block', marginBottom: '0.4rem' }}>
+                    Monday Night Score <span style={{ color: amber }}>(required: tie-breaker week)</span>
+                  </Label>
+                  <p style={{ ...b, fontSize: '0.75rem', color: textDim, marginBottom: '0.5rem' }}>
+                    {tieBreakerGame
+                      ? `Total points scored in ${tieBreakerGame.away_team} @ ${tieBreakerGame.home_team}.`
+                      : 'Total points scored in the Monday night game.'}
+                    {savedMondayNightScore != null ? ` On file: ${savedMondayNightScore}.` : ' None on file yet.'}
+                  </p>
+                  <Input
+                    id="override-mnf-score"
+                    type="number" min={0} step={1} inputMode="numeric" placeholder="e.g., 45"
+                    value={mondayNightScore}
+                    onChange={(e) => setMondayNightScore(e.target.value)}
+                    disabled={eligibility?.allowed === false}
+                    style={{ background: surface, border: `1px solid ${savedMondayNightScore == null && !mondayNightScore.trim() ? amber : border}`, color: text, ...b, fontSize: '0.875rem', maxWidth: 200 }}
+                  />
+                </div>
+              )}
               <div>
                 <Label style={{ ...bc, fontWeight: 700, fontSize: '0.72rem', letterSpacing: '0.07em', color: textMid, textTransform: 'uppercase', display: 'block', marginBottom: '0.4rem' }}>Reason for Override</Label>
                 <Input

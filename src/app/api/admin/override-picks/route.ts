@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { requireActiveAdmin } from '@/lib/accounts';
 import { getOverrideEligibility } from '@/lib/season-status';
-import { debugError } from '@/lib/utils';
+import { debugError, isTieBreakerWeek } from '@/lib/utils';
+import { getTieBreakerGame } from '@/lib/monday-night-utils';
 
 export async function POST(request: NextRequest) {
   try {
@@ -24,6 +25,7 @@ export async function POST(request: NextRequest) {
       weekPicks,
       clearGameIds,
       reduceConfidence,
+      mondayNightScore,
     } = body;
     // The caller's own verified id/role — never the client-supplied adminId
     // this route previously trusted for both authorization and the audit
@@ -322,6 +324,39 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // Tie-breaker weeks: the participant pick screen won't submit without a
+      // Monday-night score, so picks entered on their behalf mustn't either —
+      // otherwise they have no tie-breaker if they end up tied. Accept one
+      // sent with the picks, or one already on file; check before writing
+      // anything so a rejected save leaves the picks untouched.
+      const weekNum = Number(week);
+      const seasonTypeNum = Number(seasonType);
+      const needsTieBreaker = isTieBreakerWeek(weekNum, seasonTypeNum) && weekPicks.length > 0 && pool.season != null;
+      const hasNewTieBreaker = mondayNightScore !== undefined && mondayNightScore !== null && mondayNightScore !== '';
+      if (hasNewTieBreaker && (typeof mondayNightScore !== 'number' || !Number.isInteger(mondayNightScore) || mondayNightScore < 0)) {
+        return NextResponse.json(
+          { success: false, error: 'Monday night score must be a whole number, 0 or more' },
+          { status: 400 }
+        );
+      }
+      if (needsTieBreaker && !hasNewTieBreaker) {
+        const { data: existingTieBreaker } = await supabase
+          .from('tie_breakers')
+          .select('id')
+          .eq('pool_id', poolId)
+          .eq('participant_id', participantId)
+          .eq('week', weekNum)
+          .eq('season', pool.season)
+          .eq('season_type', seasonTypeNum)
+          .maybeSingle();
+        if (!existingTieBreaker) {
+          return NextResponse.json(
+            { success: false, error: 'This is a tie-breaker week: enter a Monday night score along with the picks.' },
+            { status: 400 }
+          );
+        }
+      }
+
       if (Array.isArray(clearGameIds) && clearGameIds.length > 0) {
         const { error: clearError } = await supabase
           .from('picks')
@@ -359,6 +394,37 @@ export async function POST(request: NextRequest) {
           debugError('Error upserting week picks:', upsertError);
           return NextResponse.json(
             { success: false, error: `Failed to save picks: ${upsertError.message}` },
+            { status: 500 }
+          );
+        }
+      }
+
+      const savedTieBreaker = isTieBreakerWeek(weekNum, seasonTypeNum) && hasNewTieBreaker && pool.season != null;
+      if (savedTieBreaker) {
+        const { data: weekGames } = await supabase
+          .from('games')
+          .select('*')
+          .eq('week', weekNum)
+          .eq('season', pool.season)
+          .eq('season_type', seasonTypeNum);
+        const tieBreakerGame = getTieBreakerGame(weekGames ?? [], weekNum, seasonTypeNum);
+        const { error: tieBreakerError } = await supabase
+          .from('tie_breakers')
+          .upsert({
+            participant_id: participantId,
+            pool_id: poolId,
+            week: weekNum,
+            season: pool.season,
+            season_type: seasonTypeNum,
+            answer: mondayNightScore,
+            game_id: tieBreakerGame?.id ?? null,
+          }, {
+            onConflict: 'participant_id,pool_id,week,season,season_type'
+          });
+        if (tieBreakerError) {
+          debugError('Error saving Monday night score with override:', tieBreakerError);
+          return NextResponse.json(
+            { success: false, error: `Picks saved, but the Monday night score failed to save: ${tieBreakerError.message}` },
             { status: 500 }
           );
         }
@@ -409,6 +475,7 @@ export async function POST(request: NextRequest) {
           confidence_points: p.confidencePoints,
         })),
         cleared_game_ids: clearGameIds ?? [],
+        ...(savedTieBreaker ? { monday_night_score: mondayNightScore } : {}),
       };
 
       const { error: auditError } = await supabase
@@ -425,7 +492,7 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        message: `Saved ${weekPicks.length} pick${weekPicks.length !== 1 ? 's' : ''}${clearGameIds?.length ? `, cleared ${clearGameIds.length}` : ''}.`,
+        message: `Saved ${weekPicks.length} pick${weekPicks.length !== 1 ? 's' : ''}${clearGameIds?.length ? `, cleared ${clearGameIds.length}` : ''}${savedTieBreaker ? ` and a Monday night score of ${mondayNightScore}` : ''}.`,
       });
 
     } else {

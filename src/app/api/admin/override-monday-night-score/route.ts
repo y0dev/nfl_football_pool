@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { requireActiveAdmin } from '@/lib/accounts';
 import { getOverrideEligibility } from '@/lib/season-status';
-import { PERIOD_WEEKS, SUPER_BOWL_SEASON_TYPE, debugError} from '@/lib/utils';
+import { isTieBreakerWeek, debugError } from '@/lib/utils';
 
 export async function POST(request: NextRequest) {
   try {
@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
     } = await request.json();
 
     // Validate required fields
-    if (!poolId || !participantId || !week || !season || mondayNightScore === undefined) {
+    if (!poolId || !participantId || !week || !season || !seasonType || mondayNightScore === undefined) {
       return NextResponse.json(
         { success: false, error: 'Missing required fields' },
         { status: 400 }
@@ -34,10 +34,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate that this is a period week or Super Bowl
-    const isPeriodWeek = PERIOD_WEEKS.includes(week as typeof PERIOD_WEEKS[number]);
-    const isSuperBowl = seasonType === SUPER_BOWL_SEASON_TYPE;
-    
-    if (!isPeriodWeek && !isSuperBowl) {
+    if (!isTieBreakerWeek(week, seasonType)) {
       return NextResponse.json(
         { success: false, error: 'Monday night scores can only be added for tie-breaker weeks or Super Bowl' },
         { status: 400 }
@@ -45,7 +42,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate score is a positive number
-    if (mondayNightScore < 0 || !Number.isInteger(mondayNightScore)) {
+    if (typeof mondayNightScore !== 'number' || mondayNightScore < 0 || !Number.isInteger(mondayNightScore)) {
       return NextResponse.json(
         { success: false, error: 'Monday night score must be a positive integer' },
         { status: 400 }
@@ -84,14 +81,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check if participant has picks for this week
+    // Check if participant has picks for this week. `picks` has no
+    // week/season columns of its own — those live on the game, so filter
+    // through the join (filtering picks.week directly errored on every call,
+    // which made this whole route fail).
     const { data: picks, error: picksError } = await supabase
       .from('picks')
-      .select('id')
+      .select('id, games!inner(week, season, season_type)')
       .eq('participant_id', participantId)
       .eq('pool_id', poolId)
-      .eq('week', week)
-      .eq('season', season);
+      .eq('games.week', week)
+      .eq('games.season', season)
+      .eq('games.season_type', seasonType)
+      .limit(1);
 
     if (picksError) {
       return NextResponse.json(
@@ -123,9 +125,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Import the Monday night utility to identify the correct game
-    const { getMondayNightGame } = await import('@/lib/monday-night-utils');
-    const mondayNightGame = getMondayNightGame(gamesData || []);
+    // The Super Bowl itself in Super Bowl week, otherwise the Monday night game
+    const { getTieBreakerGame } = await import('@/lib/monday-night-utils');
+    const mondayNightGame = getTieBreakerGame(gamesData || [], week, seasonType);
 
     // Upsert Monday night score to tie_breakers table
     const { error: tieBreakerError } = await supabase

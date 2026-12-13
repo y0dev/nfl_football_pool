@@ -62,7 +62,7 @@ export function Leaderboard({ poolId, weekNumber = 1, seasonType = 2, season }: 
     return () => window.removeEventListener('resize', check);
   }, []);
 
-  const loadMondayNightScores = async (poolId: string, weekNumber: number, season: number) => {
+  const loadMondayNightScores = async (poolId: string, weekNumber: number, season: number, seasonType: number) => {
     debugLog('loadMondayNightScores called with:', { poolId, weekNumber, season, PERIOD_WEEKS });
     if (isDummyData()) return new Map();
     if (!PERIOD_WEEKS.includes(weekNumber as typeof PERIOD_WEEKS[number])) {
@@ -71,7 +71,7 @@ export function Leaderboard({ poolId, weekNumber = 1, seasonType = 2, season }: 
     }
 
     try {
-      const res = await fetch(`/api/tie-breakers?poolId=${poolId}&week=${weekNumber}&season=${season}`);
+      const res = await fetch(`/api/tie-breakers?poolId=${poolId}&week=${weekNumber}&season=${season}&seasonType=${seasonType}`);
       if (!res.ok) return new Map();
       const data = await res.json();
       const scoresMap = new Map<string, number>();
@@ -106,7 +106,7 @@ export function Leaderboard({ poolId, weekNumber = 1, seasonType = 2, season }: 
           setGames(result.games);
 
           debugLog('About to load Monday night scores for:', { poolId, weekNumber, season: season || new Date().getFullYear() });
-          const mondayNightScoresData = await loadMondayNightScores(poolId, weekNumber, season || new Date().getFullYear());
+          const mondayNightScoresData = await loadMondayNightScores(poolId, weekNumber, season || new Date().getFullYear(), seasonType);
           debugLog('Monday night scores loaded:', mondayNightScoresData);
           setMondayNightScores(mondayNightScoresData);
         } else {
@@ -314,7 +314,7 @@ export function Leaderboard({ poolId, weekNumber = 1, seasonType = 2, season }: 
                   {(() => {
                     const score = mondayNightScores.get(entry.participant_id);
                     debugLog(`Monday night score for ${entry.participant_name} (${entry.participant_id}):`, score);
-                    return score || '-';
+                    return score ?? '-';
                   })()}
                 </td>
               )}

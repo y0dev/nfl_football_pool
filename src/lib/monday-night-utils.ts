@@ -34,6 +34,15 @@ export function getMondayNightGame(games: Game[]): Game | null {
 }
 
 /**
+ * The game a week's tie-breaker answer is about: the Super Bowl itself in
+ * the Super Bowl week (playoffs week 4), otherwise the Monday night game.
+ */
+export function getTieBreakerGame(games: Game[], week: number, seasonType: number): Game | null {
+  if (seasonType === 3 && week === 4) return games[0] ?? null;
+  return getMondayNightGame(games);
+}
+
+/**
  * Gets the Monday night game info for display
  * Returns null if no Monday night game is found
  */
