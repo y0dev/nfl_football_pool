@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { nflAPI } from '@/lib/nfl-api';
 import { debugLog } from '@/lib/utils';
+import { requireActiveAdmin } from '@/lib/accounts';
 
 // Minimal shape for the fields this route actually reads off ESPN's
 // scoreboard response — the rest of that JSON is consumed untyped.
@@ -267,6 +268,9 @@ function buildPostseasonSchedule(year: number): WeekWindow[] | null {
 // ─── Route ────────────────────────────────────────────────────────────────────
 
 export async function GET(request: NextRequest) {
+  const auth = await requireActiveAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const requestedSeasonType = searchParams.has('seasonType')

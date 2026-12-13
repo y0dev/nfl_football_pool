@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { computeSeasonReview } from '@/lib/season-review';
 import { debugError } from '@/lib/utils';
+import { requirePoolAdmin, requireSuperAdmin } from '@/lib/accounts';
 
 /**
  * Season winner for the close-season action: the season_winners row that
@@ -25,6 +26,10 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    // One pool: its owner may close it. A whole season: super admins only.
+    const auth = poolId ? await requirePoolAdmin(request, poolId) : await requireSuperAdmin(request);
+    if (!auth.ok) return auth.response;
 
     const supabase = getSupabaseServiceClient();
 

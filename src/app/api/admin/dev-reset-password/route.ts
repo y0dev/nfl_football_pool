@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { findAccountByEmail, updateAccount } from '@/lib/accounts';
+import { findAccountById, updateAccount } from '@/lib/accounts';
+import { verifySessionToken } from '@/lib/session';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { debugError } from '@/lib/utils';
@@ -53,8 +54,8 @@ function keyStaleWarning(): string | undefined {
 //      var, compared in constant time — never logged, never echoed back,
 //      never stored anywhere).
 // The target account is never a client-supplied id — it's resolved from the
-// x-admin-email header the same way every other admin route in this app
-// resolves the caller, so this can only ever reset the caller's own account.
+// signed sh-session cookie, so this can only ever reset the caller's own
+// account.
 // Also rate-limited (checkRateLimit — same limiter loginUser.ts uses) and
 // audit-logged, both keyed off the caller's resolved account rather than
 // anything client-supplied.
@@ -74,16 +75,18 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const adminEmail = request.headers.get('x-admin-email');
-    if (!adminEmail) {
-      return NextResponse.json({ success: false, error: 'No admin email header' }, { status: 401 });
+    // The signed-in super admin resets their own password; identity comes
+    // from the session, never from a client-supplied header.
+    const sessionId = verifySessionToken(request.cookies.get('sh-session')?.value);
+    if (!sessionId) {
+      return NextResponse.json({ success: false, error: 'Not signed in' }, { status: 401 });
     }
 
-    if (!(await checkRateLimit(`dev-reset-password:${adminEmail.toLowerCase()}`, RATE_LIMIT, RATE_WINDOW_MS))) {
+    if (!(await checkRateLimit(`dev-reset-password:${sessionId}`, RATE_LIMIT, RATE_WINDOW_MS))) {
       return NextResponse.json({ success: false, error: 'Too many attempts. Please wait 15 minutes and try again.' }, { status: 429 });
     }
 
-    const account = await findAccountByEmail(adminEmail, { activeOnly: true });
+    const account = await findAccountById(sessionId, { activeOnly: true });
     if (!account || account.role !== 'super_admin') {
       await logAttempt(account?.row.id ?? null, 'insufficient_permissions');
       return NextResponse.json({ success: false, error: 'Insufficient permissions' }, { status: 403 });

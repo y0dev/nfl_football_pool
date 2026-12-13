@@ -435,43 +435,8 @@ export function PoolPicksContent() {
             setWeekHasPicks(true);
             setShowLeaderboard(true);
 
-            if (winner.total_points > 0 && winner.correct_picks > 0) {
-              try {
-                const addWinnerResponse = await fetch('/api/admin/week-winner', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    poolId, week: currentWeek, season: poolSeason, seasonType: currentSeasonType,
-                    winnerParticipantId: winner.participant_id,
-                    winnerName: winner.participant_name,
-                    winnerPoints: winner.total_points,
-                    winnerCorrectPicks: winner.correct_picks,
-                    // /api/leaderboard's response has never included a
-                    // totalParticipants field — the previous `result.totalParticipants`
-                    // read was always undefined, so every weekly_winners row written
-                    // via this path silently recorded 0. The scored leaderboard array
-                    // length is the actual participant count.
-                    totalParticipants: result.leaderboard?.length || 0
-                  }),
-                });
-
-                if (addWinnerResponse.ok) {
-                  const addResult = await addWinnerResponse.json();
-                  debugLog('Winner added to database:', addResult);
-                } else {
-                  const errorData = await addWinnerResponse.json().catch(() => ({}));
-                  debugError('Failed to add winner to database:', {
-                    status: addWinnerResponse.status,
-                    statusText: addWinnerResponse.statusText,
-                    error: errorData.error || 'Unknown error',
-                    details: errorData.details || '',
-                    code: errorData.code || ''
-                  });
-                }
-              } catch (error) {
-                debugError('Error adding winner to database:', error);
-              }
-            }
+            // The weekly winner is stored by the determine-weekly-winners cron;
+            // participants have no session, so this page only displays it.
           } else {
             setWeekHasPicks(false);
             setShowLeaderboard(true);

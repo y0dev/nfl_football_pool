@@ -399,7 +399,7 @@ function AccountSettingsContent() {
 
   const loadDevKeyStatus = () => {
     if (!user?.email || !user.is_super_admin || process.env.NODE_ENV !== 'development') return;
-    fetch('/api/admin/dev-key-status', { headers: { 'x-admin-email': user.email } })
+    fetch('/api/admin/dev-key-status')
       .then(r => r.json())
       .then(d => { if (d.success) setDevKeyStatus({ configured: d.configured, ageDays: d.ageDays, stale: d.stale }); })
       .catch(() => {});
@@ -418,7 +418,7 @@ function AccountSettingsContent() {
     try {
       const res = await fetch('/api/admin/dev-reset-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-email': user.email },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ masterKey: devMasterKey, newPassword: devNewPw }),
       });
       const data = await res.json();

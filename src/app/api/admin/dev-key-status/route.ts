@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { findAccountByEmail } from '@/lib/accounts';
+import { requireSuperAdmin } from '@/lib/accounts';
 
 const STALE_KEY_DAYS = 30;
 
@@ -12,15 +12,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Not available' }, { status: 403 });
   }
 
-  const adminEmail = request.headers.get('x-admin-email');
-  if (!adminEmail) {
-    return NextResponse.json({ success: false, error: 'No admin email header' }, { status: 401 });
-  }
-
-  const account = await findAccountByEmail(adminEmail, { activeOnly: true });
-  if (!account || account.role !== 'super_admin') {
-    return NextResponse.json({ success: false, error: 'Insufficient permissions' }, { status: 403 });
-  }
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
 
   const configured = !!process.env.DEV_MASTER_KEY;
   const rotatedAtRaw = process.env.DEV_MASTER_KEY_ROTATED_AT;

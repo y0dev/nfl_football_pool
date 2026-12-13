@@ -3,6 +3,7 @@ import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { trialEndDate, isTrialEligible } from '@/lib/plan';
 import { TRIAL_DAYS, isTrialEnabled } from '@/lib/pricing';
 import { debugError } from '@/lib/utils';
+import { requireActiveAdmin } from '@/lib/accounts';
 
 // Self-service reactivation for a Free commissioner who never took the
 // 7-day Standard trial at sign-up (see src/app/register/page.tsx and
@@ -13,13 +14,20 @@ import { debugError } from '@/lib/utils';
 // is not eligible again, matching the one-time guarantee everywhere else.
 export async function POST(request: NextRequest) {
   try {
-    if (!isTrialEnabled()) {
-      return NextResponse.json({ success: false, error: 'Trials are not available right now' }, { status: 503 });
-    }
+    const auth = await requireActiveAdmin(request);
+    if (!auth.ok) return auth.response;
 
     const { adminId } = await request.json();
     if (!adminId) {
       return NextResponse.json({ success: false, error: 'Missing adminId' }, { status: 400 });
+    }
+    // Only the account itself can start its own trial.
+    if (auth.id !== adminId) {
+      return NextResponse.json({ success: false, error: 'Not authorized' }, { status: 403 });
+    }
+
+    if (!isTrialEnabled()) {
+      return NextResponse.json({ success: false, error: 'Trials are not available right now' }, { status: 503 });
     }
 
     const supabase = getSupabaseServiceClient();

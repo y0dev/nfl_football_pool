@@ -1,5 +1,6 @@
 import { debugLog, debugError, ESPN_SCOREBOARD_URL} from '@/lib/utils';
 import { NextRequest, NextResponse } from 'next/server';
+import { requireSuperAdmin } from '@/lib/accounts';
 
 // Minimal shape for the one field this route actually reads off ESPN's
 // scoreboard competitor objects — the rest of the ESPN response is consumed
@@ -12,6 +13,9 @@ interface EspnCompetitor {
 
 // POST - Fetch ESPN game IDs for playoff games
 export async function POST(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const body = await request.json();
     const { season, week, lastGameOfPreviousWeek } = body;

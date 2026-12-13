@@ -1,4 +1,8 @@
+import { createSessionToken } from '@/lib/session';
 import { test, expect } from '@playwright/test';
+import { createClient } from '@supabase/supabase-js';
+import { config as loadEnv } from 'dotenv';
+loadEnv({ path: '.env.local' });
 
 // ─────────────────────────────────────────────────────────────
 // /api/admin/week-winner — exercised directly via Playwright's request
@@ -19,9 +23,36 @@ import { test, expect } from '@playwright/test';
 const REAL_POOL_ID = '3ebf3aa8-6fda-41ba-8ab2-d93f5b7a7b5d'; // "NFL Confidence Pool 2025", season 2025
 const REAL_POOL_SEASON = 2025;
 
+// POST needs the pool's commissioner or a super admin; GET stays open for
+// public pools (participants read it with no session).
+const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_SERVICE_KEY!);
+let superAdmin: { Cookie: string };
+let otherCommissioner: { Cookie: string };
+
+test.beforeAll(async () => {
+  const { data: admin } = await supabase.from('admins').select('id').eq('email', 'superadmin@test.com').single();
+  const { data: commissioner } = await supabase.from('commissioners').select('id').eq('email', 'pooladmin@test.com').single();
+  if (!admin || !commissioner) throw new Error('Seeded super admin / commissioner not found');
+  superAdmin = { Cookie: `sh-session=${createSessionToken(admin.id)}` };
+  otherCommissioner = { Cookie: `sh-session=${createSessionToken(commissioner.id)}` };
+});
+
 test.describe('POST /api/admin/week-winner', () => {
+  const winner = { poolId: REAL_POOL_ID, week: 5, season: REAL_POOL_SEASON, seasonType: 2, winnerName: 'Should Not Be Written', winnerPoints: 999, winnerCorrectPicks: 99 };
+
+  test('rejects a caller with no session', async ({ request }) => {
+    const res = await request.post('/api/admin/week-winner', { data: winner });
+    expect(res.status()).toBe(401);
+  });
+
+  test('rejects a commissioner who does not own the pool', async ({ request }) => {
+    const res = await request.post('/api/admin/week-winner', { headers: otherCommissioner, data: winner });
+    expect(res.status()).toBe(403);
+  });
+
   test('rejects a season that does not match the pool\'s actual season', async ({ request }) => {
     const res = await request.post('/api/admin/week-winner', {
+      headers: superAdmin,
       data: {
         poolId: REAL_POOL_ID,
         week: 1,
@@ -39,6 +70,7 @@ test.describe('POST /api/admin/week-winner', () => {
 
   test('returns 404 for a pool that does not exist', async ({ request }) => {
     const res = await request.post('/api/admin/week-winner', {
+      headers: superAdmin,
       data: {
         poolId: '00000000-0000-0000-0000-000000000000',
         week: 1,
@@ -57,6 +89,7 @@ test.describe('POST /api/admin/week-winner', () => {
     // season passes validation, and the existing-winner check should reject
     // with 409 rather than silently overwriting or inserting a duplicate.
     const res = await request.post('/api/admin/week-winner', {
+      headers: superAdmin,
       data: {
         poolId: REAL_POOL_ID,
         week: 5,
@@ -71,7 +104,7 @@ test.describe('POST /api/admin/week-winner', () => {
   });
 
   test('rejects a request missing required fields', async ({ request }) => {
-    const res = await request.post('/api/admin/week-winner', { data: { poolId: REAL_POOL_ID } });
+    const res = await request.post('/api/admin/week-winner', { headers: superAdmin, data: { poolId: REAL_POOL_ID } });
     expect(res.status()).toBe(400);
   });
 });

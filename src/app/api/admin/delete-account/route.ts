@@ -2,13 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import bcrypt from 'bcryptjs';
 import { debugError } from '@/lib/utils';
+import { requireActiveAdmin } from '@/lib/accounts';
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireActiveAdmin(request);
+    if (!auth.ok) return auth.response;
+
     const { adminId, password } = await request.json();
 
     if (!adminId || !password) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
+    }
+    // Only the signed-in account can delete itself (the password is checked below too).
+    if (auth.id !== adminId) {
+      return NextResponse.json({ success: false, error: 'Not authorized' }, { status: 403 });
     }
 
     const supabase = getSupabaseServiceClient();

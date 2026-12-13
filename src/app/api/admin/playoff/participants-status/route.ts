@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { debugError } from '@/lib/utils';
+import { requirePoolAdmin } from '@/lib/accounts';
 
 export async function GET(request: NextRequest) {
   try {
@@ -8,9 +9,8 @@ export async function GET(request: NextRequest) {
     const poolId = searchParams.get('poolId');
     const season = parseInt(searchParams.get('season') || String(new Date().getFullYear()));
 
-    if (!poolId) {
-      return NextResponse.json({ success: false, error: 'poolId is required' }, { status: 400 });
-    }
+    const auth = await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
 
     const supabase = getSupabaseServiceClient();
 

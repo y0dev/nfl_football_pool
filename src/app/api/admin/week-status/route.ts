@@ -2,8 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { debugError } from '@/lib/utils';
 import { normalizeGameStatus } from '@/types/game';
+import { requireSuperAdmin } from '@/lib/accounts';
 
 export async function GET(request: NextRequest) {
+  const auth = await requireSuperAdmin(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const week = searchParams.get('week');

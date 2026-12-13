@@ -11,6 +11,7 @@ import { runConfidenceResultsJob } from '../../supabase/functions/_shared/confid
 import { computeSeasonReview } from '../../src/lib/season-review';
 import { calculateWeeklyWinners } from '../../src/lib/winner-calculator';
 import { POST as closeSeasonPOST } from '../../src/app/api/admin/close-season/route';
+import { createSessionToken } from '../../src/lib/session';
 
 async function setup(): Promise<{ db: PGlite; supabase: FakeSupabase; f: SeasonFixture }> {
   const { db, supabase } = await createTestDatabase();
@@ -150,7 +151,16 @@ test('every calculation path produces the same champion when periods won and poi
 
   // Close Season (route) rewrites the row with its own computation.
   await db.exec('DELETE FROM season_winners');
-  const res = await closeSeasonPOST(new NextRequest('http://test/api/admin/close-season', { method: 'POST', body: JSON.stringify({ poolId: f.poolId }) }));
+  process.env.SESSION_SECRET ??= 'unit-test-session-secret';
+  // Close Season needs a signed-in super admin (the accounts lookup reads both tables).
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS admins (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email varchar NOT NULL, is_super_admin boolean DEFAULT true, is_active boolean DEFAULT true);
+    CREATE TABLE IF NOT EXISTS commissioners (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email varchar NOT NULL, is_active boolean DEFAULT true);
+  `);
+  const { rows: [admin] } = await db.query<{ id: string }>(`INSERT INTO admins (email) VALUES ('e2e-close-season@sundayhuddle.test') RETURNING id`);
+  const closeReq = new NextRequest('http://test/api/admin/close-season', { method: 'POST', body: JSON.stringify({ poolId: f.poolId }) });
+  closeReq.cookies.set('sh-session', createSessionToken(admin.id));
+  const res = await closeSeasonPOST(closeReq);
   const body = await res.json();
   assert.equal(body.success, true, JSON.stringify(body));
   const closed = await one<Record<string, unknown>>(db, `SELECT * FROM season_winners WHERE pool_id = $1`, [f.poolId]);

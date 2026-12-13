@@ -3,6 +3,7 @@ import { getSupabaseServiceClient } from '@/lib/supabase-service';
 import { computePickemWeekResult } from '@/lib/pickem';
 import { computeSurvivorPoolState } from '@/lib/survivor';
 import { debugError } from '@/lib/utils';
+import { requireActiveAdmin, requirePoolAdmin } from '@/lib/accounts';
 
 // "Has this participant submitted?" means a different query per
 // competition_type (Confidence's `picks` table / Pick'em's per-game
@@ -16,8 +17,12 @@ export async function GET(request: NextRequest) {
     const week = parseInt(searchParams.get('week') || '1');
     const seasonType = parseInt(searchParams.get('seasonType') || '2');
     const poolId = searchParams.get('poolId') || 'all';
-    const adminEmail = searchParams.get('adminEmail') || '';
-    const isSuperAdmin = searchParams.get('isSuperAdmin') === 'true';
+
+    // Who's asking comes from the session, never from the query string
+    // (it used to trust ?isSuperAdmin=true and return every participant's email).
+    const auth = poolId === 'all' ? await requireActiveAdmin(request) : await requirePoolAdmin(request, poolId);
+    if (!auth.ok) return auth.response;
+    const { email: adminEmail, isSuperAdmin } = auth;
 
     const supabase = getSupabaseServiceClient();
 
@@ -32,6 +37,8 @@ export async function GET(request: NextRequest) {
         .eq('created_by', adminEmail)
         .eq('is_active', true);
       poolIds = pools?.map(p => p.id) || [];
+      // No pools of their own: an empty poolIds below would mean "every pool".
+      if (poolIds.length === 0) return NextResponse.json({ success: true, participants: [] });
     }
 
     // Fetch participants
